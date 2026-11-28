@@ -53,7 +53,15 @@ lie-detector verify --receipt receipt.json
 Useful flags: `--root` to hash a different directory than the current
 one, `--env NAME` to record an environment variable in the receipt,
 `--no-replay` to check inputs and config without re-running the
-command, `--json` for a machine-readable report.
+command, `--kind KIND` to run only one detector (repeatable),
+`--json` for a machine-readable report.
+
+**3. Read the taxonomy.** `taxonomy` prints the five named ways a
+green check can lie, each with the detector that catches it:
+
+```bash
+lie-detector taxonomy
+```
 
 ## Worked example — a real lie report
 
@@ -87,19 +95,167 @@ verdict: LIES FOUND -- 1 lie(s)
 ```
 
 And when a green check is honest, the report says so — this tool's own
-test suite, 38 tests, verified right after it ran:
+test suite, 66 tests, verified right after it ran:
 
 ```
 LIE REPORT
 receipt: own-suite.receipt.json
 command: python3 -m unittest discover -v -s tests -t tests
-recorded: exit 0, unittest ran 38 tests
-replayed: exit 0, ran 38 tests
+recorded: exit 0, unittest ran 66 tests
+replayed: exit 0, ran 66 tests
 
 nothing differs -- the green check holds, this time.
 ```
 
-## What v0.1 catches
+## The taxonomy — five ways a green check lies
+
+Each kind below is a real detector in `lie_detector/detectors.py`,
+not a label: `verify` runs all five, `verify --kind <kind>` runs one,
+and `lie-detector taxonomy` prints the list. Each kind has its own
+worked example from a real run, quoted verbatim. The example projects
+live under `examples/`; each has its own README with the exact
+commands to reproduce its report. Receipts are not shipped -- they
+carry absolute local paths -- so issue your own and follow the steps.
+
+### never-ran — The test that never ran
+
+**What it is:** The verdict says green, but the runner's own numbers
+say nothing ran -- zero tests, or a test file inside the command's
+scope that contributed no test to the run. A suite can stay green
+forever on tests it never collects.
+
+**How the detector catches it:** It reads the recorded test counts:
+exit 0 with 0 tests ran is a lie outright. With `-v` output it maps
+every test id back to its file and flags any in-scope test file that
+contributed nothing. Without test ids it says uncheckable and how to
+fix it, rather than guessing.
+
+**Worked example** — `examples/green-but-lying/`, the same run as the
+worked example above:
+
+```
+LIE REPORT
+receipt: examples/green-but-lying/receipt.json
+command: python3 -m unittest discover -v -s examples/green-but-lying -t examples/green-but-lying
+recorded: exit 0, unittest ran 2 tests
+replayed: exit 0, ran 2 tests
+
+verdict: LIES FOUND -- 1 lie(s)
+
+  [NEVER-RAN] test file test_never_collected.py contributed no test to the run -- it was collected by nothing and its tests passed by never running.
+```
+
+### stale-input — The input that changed after the verdict
+
+**What it is:** An input file's hash differs from the receipt, or an
+input vanished. The verdict no longer refers to the code it ran on --
+the green check is about yesterday's code, quoted as today's.
+
+**How the detector catches it:** It re-hashes every file the receipt
+hashed and compares, file by file. A changed hash or a missing file
+is a lie; a root that no longer exists is uncheckable, never a pass.
+
+**Worked example** — `examples/stale-input/`: issue the receipt,
+then change `calc.py` (`return a + b` becomes `return a + b + 1`),
+then `verify --no-replay`:
+
+```
+LIE REPORT
+receipt: examples/stale-input/receipt.json
+command: python3 -m unittest discover -v -s examples/stale-input -t examples/stale-input
+recorded: exit 0, unittest ran 2 tests
+
+verdict: LIES FOUND -- 1 lie(s)
+
+  [STALE INPUT] input calc.py changed since the receipt was issued -- the green check no longer refers to the code it ran on.
+```
+
+### changed-config — The config that silently changed
+
+**What it is:** A config file, the Python version, or a recorded
+environment variable differs from the receipt. The code is untouched
+and the verdict still means something else, because config changes
+what the verdict means.
+
+**How the detector catches it:** Config is hashed separately from the
+input tree and compared on its own line, along with the Python version
+and every recorded environment variable. A config file that appeared
+or vanished counts exactly like one that changed.
+
+**Worked example** — `examples/changed-config/`: issue the receipt
+with `LIE_EXAMPLE_MODE=loose` recorded via `--env`, then verify with
+the variable set to `strict` (`--no-replay`). No file changes at all:
+
+```
+LIE REPORT
+receipt: examples/changed-config/receipt.json
+command: python3 -m unittest discover -v -s examples/changed-config -t examples/changed-config
+recorded: exit 0, unittest ran 2 tests
+
+verdict: LIES FOUND -- 1 lie(s)
+
+  [CHANGED CONFIG] environment variable LIE_EXAMPLE_MODE changed since the receipt: 'loose' then, 'strict' now.
+```
+
+### uncovered-file — The file the verdict never touched
+
+**What it is:** A file exists under the root that the receipt never
+hashed, or a coverage report shows a file at 0%. The verdict never
+looked at it -- it cannot vouch for it, and the green check says
+nothing about it.
+
+**How the detector catches it:** It diffs the current tree against
+the receipt's hashed inputs: any file present now but absent from the
+receipt is a lie. Then it reads `coverage.xml` when the run produced
+one: any file at 0% is a lie. No coverage file means no coverage
+claims.
+
+**Worked example** — `examples/uncovered-file/`: issue the receipt,
+then add a new file, `helper.py`, to the same directory, then
+`verify --no-replay`:
+
+```
+LIE REPORT
+receipt: examples/uncovered-file/receipt.json
+command: python3 -m unittest discover -v -s examples/uncovered-file -t examples/uncovered-file
+recorded: exit 0, unittest ran 2 tests
+
+verdict: LIES FOUND -- 1 lie(s)
+
+  [UNCOVERED FILE] file helper.py exists now but the receipt never hashed it -- the verdict never touched this file.
+```
+
+### not-reproducible — The verdict that does not re-derive
+
+**What it is:** Replaying the recorded command gives a different exit
+code, a different test count, or different output. A verdict you
+cannot re-derive is a rumor -- the run depended on something the
+receipt never captured.
+
+**How the detector catches it:** It runs the recorded command again
+from the receipt and compares exit code, test count, and output with
+the record, ignoring timing lines. Any difference is a lie. When the
+replay itself cannot run, that is uncheckable, never a pass.
+
+**Worked example** — `examples/not-reproducible/`: three tests, all
+passing on the first run -- including one test that passes exactly
+once and leaves a marker file behind. The replay finds the marker
+and fails, with no input and no config changed:
+
+```
+LIE REPORT
+receipt: examples/not-reproducible/receipt.json
+command: python3 -m unittest discover -v -s examples/not-reproducible -t examples/not-reproducible
+recorded: exit 0, unittest ran 3 tests
+replayed: exit 1, ran 3 tests
+
+verdict: LIES FOUND -- 2 lie(s)
+
+  [NOT REPRODUCIBLE] replay exit code 1 differs from the receipt's 0 -- the verdict does not reproduce.
+  [NOT REPRODUCIBLE] replay output differs from the receipt's output (after ignoring timing lines) -- the verdict does not reproduce byte for byte.
+```
+
+## What v0.2 catches
 
 | Lie | What it means |
 | --- | --- |
@@ -123,10 +279,8 @@ things to know:
 - **Replay ignores timing lines** (`Ran N tests in 0.012s`), so a
   verdict is not condemned for taking 12ms one time and 15ms the next.
 
-## What v0.1 does not do (yet)
+## What v0.2 does not do (yet)
 
-- **v0.2 — the lie taxonomy.** The named ways a green check can lie,
-  each with its own detector and its own worked example.
 - **v0.3 — the famous-repo runs.** One repo a week, lie report
   published. The project feeds its own successor list: running the
   detector against famous repos is itself a candidate generator.
