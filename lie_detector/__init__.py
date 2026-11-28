@@ -8,4 +8,4 @@ the tests that passed because they never ran.
 A verdict you can't re-derive is a rumor.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
