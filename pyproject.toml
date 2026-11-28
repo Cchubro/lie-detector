@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lie-detector"
+version = "0.1.0"
+description = "A green check is guilty until it proves itself innocent: wrap a command, get a receipt, verify the receipt, get a lie report."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Cc" }]
+keywords = ["testing", "ci", "verification", "reproducibility"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.scripts]
+lie-detector = "lie_detector.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Cchubro/lie-detector"
+
+[tool.setuptools.packages.find]
+include = ["lie_detector*"]
