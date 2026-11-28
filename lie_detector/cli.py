@@ -1,4 +1,4 @@
-"""Command line: ``lie-detector run`` and ``lie-detector verify``.
+"""Command line: ``lie-detector run``, ``verify``, and ``taxonomy``.
 
 ``run`` wraps one command, runs it, and writes one receipt: what command
 ran, what inputs were hashed, what config was in force. It exits with
@@ -8,6 +8,9 @@ stays green, red stays red; the receipt is the evidence either way.
 ``verify`` replays the run from the receipt and prints one lie report.
 Exit code 0 means the green check holds; 1 means lies were found;
 2 means the receipt is unreadable or the run could not be checked.
+
+``taxonomy`` prints the five named ways a green check can lie, each
+with the detector that catches it.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import subprocess
 import sys
 
 from . import __version__
+from .detectors import KINDS, render_taxonomy
 from .receipt import _utcnow, build_receipt, load_receipt, write_receipt
 from .report import render_json, render_text
 from .verify import verify_receipt
@@ -69,9 +73,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help="skip re-running the recorded command; check inputs and config only",
     )
     verify.add_argument(
+        "--kind",
+        action="append",
+        default=None,
+        choices=KINDS,
+        metavar="KIND",
+        help="run only this lie detector (repeatable); one of: "
+        + ", ".join(KINDS),
+    )
+    verify.add_argument(
         "--json",
         action="store_true",
         help="print the report as JSON instead of text",
+    )
+
+    sub.add_parser(
+        "taxonomy",
+        help="print the five named ways a green check can lie",
     )
     return parser
 
@@ -122,12 +140,21 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_verify(args: argparse.Namespace) -> int:
     try:
-        report = verify_receipt(args.receipt, replay=not args.no_replay)
+        report = verify_receipt(
+            args.receipt,
+            replay=not args.no_replay,
+            kinds=args.kind,
+        )
     except Exception as exc:  # unreadable receipt, bad format
         print(f"lie-detector verify: {exc}", file=sys.stderr)
         return 2
     print(render_json(report) if args.json else render_text(report), end="")
     return 0 if report["verdict"] == "HOLDS" else 1
+
+
+def _cmd_taxonomy(args: argparse.Namespace) -> int:
+    print(render_taxonomy(), end="")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -136,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_run(args)
     if args.action == "verify":
         return _cmd_verify(args)
+    if args.action == "taxonomy":
+        return _cmd_taxonomy(args)
     return 2
 
 
