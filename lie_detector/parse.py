@@ -1,14 +1,19 @@
 """Parse test-runner output into counts the lie report can judge.
 
-Two runners are understood, because those are the two a green check
-usually comes from:
+Three runners are understood, because those are the three a green
+check usually comes from:
 
 * ``unittest`` -- ``Ran N tests`` plus, with ``-v``, one line per test
   like ``test_add (test_calc.TestCalc) ... ok``.
 * ``pytest`` -- ``N passed in ...`` / ``collected N items`` plus, with
   ``-v``, one line per test like ``test_calc.py::test_add PASSED``.
+* ``mocha`` -- the progress reporter's summary lines, ``N passing`` /
+  ``N failing`` / ``N pending`` (v0.3: ESLint's suite speaks mocha,
+  not a Python runner). The progress reporter names no individual
+  tests, so a mocha parse carries no test ids -- per-file never-ran
+  is uncheckable for it, and the detector says so.
 
-If the output matches neither runner, the result is ``parser: unknown``
+If the output matches no runner, the result is ``parser: unknown``
 and ``ran: null`` -- verify reports that as uncheckable, never as a pass.
 A verdict whose evidence cannot even be parsed is not a verdict.
 """
@@ -36,6 +41,24 @@ PYTEST_VERBOSE = re.compile(
     r"^([\w\-/\.]+\.py)::([\w\[\]\-\.]+) (PASSED|FAILED|ERROR|SKIPPED|XFAIL)$",
     re.MULTILINE,
 )
+# mocha --reporter progress summary: "  103 passing (1s)" /
+# "  3 failing" / "  2 pending". The progress reporter names no
+# individual tests, so a mocha parse carries no test ids.
+MOCHA_PASSING = re.compile(r"^\s*(\d+) passing", re.MULTILINE)
+MOCHA_FAILING = re.compile(r"^\s*(\d+) failing", re.MULTILINE)
+MOCHA_PENDING = re.compile(r"^\s*(\d+) pending", re.MULTILINE)
+
+
+# Any CSI escape sequence: ESC[ ... letter (color, erase-line, cursor).
+# c8 forces color on the mocha output it wraps, so a real run's bars
+# and summary lines arrive wrapped in ESC[90m / ESC[32m / ESC[0m and
+# ESC[J. Nothing the detectors judge lives inside a color code, so the
+# parser and the normalizer both strip them first and judge plain text.
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text)
 
 
 def _unittest_ids(stdout: str) -> list[str]:
@@ -57,6 +80,7 @@ def _pytest_ids(stdout: str) -> list[str]:
 
 def parse_test_output(stdout: str) -> dict:
     """Parse runner output. Never raises; unknown output parses to nulls."""
+    stdout = strip_ansi(stdout)
     ran_match = UNITTEST_RAN.search(stdout)
     if ran_match:
         ran = int(ran_match.group(1))
@@ -92,6 +116,25 @@ def parse_test_output(stdout: str) -> dict:
             "failed": failed + errors,
             "collected": collected,
             "test_ids": _pytest_ids(stdout),
+        }
+
+    passing_match = MOCHA_PASSING.search(stdout)
+    failing_match = MOCHA_FAILING.search(stdout)
+    pending_match = MOCHA_PENDING.search(stdout)
+    if passing_match or failing_match:
+        passed = int(passing_match.group(1)) if passing_match else 0
+        failed = int(failing_match.group(1)) if failing_match else 0
+        pending = int(pending_match.group(1)) if pending_match else 0
+        return {
+            "parser": "mocha",
+            "ran": passed + failed,
+            "passed": passed,
+            "failed": failed,
+            "pending": pending,
+            # The progress reporter names no individual tests, so
+            # per-file never-ran is uncheckable for a mocha run --
+            # the detector says so rather than guessing.
+            "test_ids": [],
         }
 
     return {
@@ -130,11 +173,23 @@ VOLATILE_PATTERNS = (
     re.compile(r"in [\d\.]+s$", re.MULTILINE),
     re.compile(r"^\d+ passed in [\d\.]+s$", re.MULTILINE),
     re.compile(r"^=+ \d+ (passed|failed)[^\n]* in [\d\.]+s =+$", re.MULTILINE),
+    # mocha --reporter progress: the progress bar redraws -- their
+    # number and fill depend on run timing, not on what the suite did
+    # -- and the summary count lines, whose "(Ts)" duration changes
+    # every run. After ANSI stripping a bar is a bare "[....]" line
+    # (dots for passing, ▬ for pending). The counts themselves are
+    # compared numerically by the not-reproducible detector, so
+    # dropping these lines loses no signal.
+    re.compile(r"^\s*\[[\.\▬ ]*\]\s*$", re.MULTILINE),
+    re.compile(
+        r"^\s*\d+ (passing|failing|pending)( \(.*\))?$", re.MULTILINE
+    ),
 )
 
 
 def normalize_output(text: str) -> str:
     """Strip volatile timing lines so replay comparison is meaningful."""
+    text = strip_ansi(text)
     lines = []
     for line in text.splitlines():
         if any(pattern.search(line) for pattern in VOLATILE_PATTERNS):
