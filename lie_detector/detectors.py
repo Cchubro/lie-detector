@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from .hashing import sha256_file, snapshot_tree
 from .parse import normalize_output, test_file_for_id
-from .receipt import CONFIG_FILES
+from .receipt import CONFIG_FILES, node_version
 
 LIE_NEVER_RAN = "never-ran"
 LIE_STALE_INPUT = "stale-input"
@@ -311,6 +311,21 @@ def detect_changed_config(ctx: CheckContext) -> tuple[list[dict], list[dict]]:
                 ),
             }
         )
+    # v0.3: the Node version is config the same way the Python version
+    # is -- a JS green check run under Node 20 and re-read under Node 24
+    # ran under different config. Receipts older than v0.3 carry no
+    # "node" key; that absence is not a change.
+    current_node = node_version()
+    if receipt.get("node") and receipt["node"] != current_node:
+        lies.append(
+            {
+                "kind": LIE_CHANGED_CONFIG,
+                "detail": (
+                    f"Node version changed since the receipt: "
+                    f"{receipt['node']} then, {current_node} now."
+                ),
+            }
+        )
     for name, recorded_value in (receipt.get("env") or {}).items():
         now_value = os.environ.get(name)
         if recorded_value != now_value:
@@ -439,7 +454,49 @@ def detect_not_reproducible(ctx: CheckContext) -> tuple[list[dict], list[dict]]:
         if replayed["stderr"]
         else replayed["stdout"]
     )
-    if normalize_output(recorded_output) != normalize_output(replayed_output):
+    # v0.3: a receipt whose stored output was truncated at
+    # MAX_STORED_OUTPUT holds only a prefix of the full output.
+    # Comparing that prefix text-to-text against a full replay condemns
+    # every long run by construction, so when either stored stream is
+    # truncated the honest comparison is the full-output hashes the
+    # receipt already stores -- one hash per stream, recorded and
+    # replayed alike. A truncated receipt with no hashes to compare
+    # cannot be judged on output at all: uncheckable, never a pass.
+    if (receipt.get("stdout") or {}).get("truncated") or (
+        receipt.get("stderr") or {}
+    ).get("truncated"):
+        recorded_hashes = (
+            receipt.get("stdout_sha256"),
+            receipt.get("stderr_sha256"),
+        )
+        replayed_hashes = (
+            replayed.get("stdout_sha256"),
+            replayed.get("stderr_sha256"),
+        )
+        if any(hash is None for hash in recorded_hashes + replayed_hashes):
+            uncheckable.append(
+                {
+                    "kind": LIE_NOT_REPRODUCIBLE,
+                    "detail": (
+                        "the receipt's stored output was truncated and "
+                        "the full-output hashes needed to compare it "
+                        "are missing -- the replay output cannot be "
+                        "judged."
+                    ),
+                }
+            )
+        elif recorded_hashes != replayed_hashes:
+            lies.append(
+                {
+                    "kind": LIE_NOT_REPRODUCIBLE,
+                    "detail": (
+                        "replay output differs from the receipt's "
+                        "output (after ignoring timing lines) -- the "
+                        "verdict does not reproduce byte for byte."
+                    ),
+                }
+            )
+    elif normalize_output(recorded_output) != normalize_output(replayed_output):
         lies.append(
             {
                 "kind": LIE_NOT_REPRODUCIBLE,
