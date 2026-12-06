@@ -356,9 +356,9 @@ class TestTaxonomyCli(unittest.TestCase):
         for kind in KINDS:
             self.assertIn(kind, proc.stdout)
 
-    def test_version_is_0_2_0(self):
+    def test_version_is_0_3_0(self):
         proc = run_cli(["--version"], cwd=WORKDIR)
-        self.assertIn("0.2.0", proc.stdout)
+        self.assertIn("0.3.0", proc.stdout)
 
 
 class TestVerifyKindCli(unittest.TestCase):
