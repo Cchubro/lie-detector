@@ -1,5 +1,41 @@
 # Changelog
 
+## v0.3.0 — 2026-12-06
+
+- First famous-repo run: ESLint 10.16.0, its own mocha step, 39,496
+  passing, 11 pending, 0 failing, exit 0. The lie report is
+  `lie-reports/eslint.json`: verdict LIES FOUND, 1 lie — the c8
+  coverage summary's Branches line reads `17109/17396` in the receipt
+  and `17108/17395` in the replay (same 98.35%). The suite reproduces;
+  the check as a whole does not re-derive byte for byte, because c8's
+  branch accounting wobbles by one branch run to run.
+- Mocha support: `parse_test_output` now reads the progress reporter's
+  `N passing / N failing / N pending` summary (`parser: "mocha"`,
+  `ran = passing + failing`, `pending` recorded separately), and the
+  progress bars and their `(Ts)` durations normalize away — counts
+  are compared numerically, so dropping them loses no signal. The
+  progress reporter names no individual tests, so per-file never-ran
+  is uncheckable for a mocha run and the report says so.
+- Node version is config: the receipt records `node --version` and a
+  change to it is a changed-config lie, the way the Python version
+  already was. `package.json` and `package-lock.json` join the config
+  files. Receipts older than v0.3 carry no `node` key; that absence
+  is not a change.
+- ANSI color is stripped before parsing and normalizing: a mocha run
+  wrapped in `c8` arrives colorized, and the first real run's receipt
+  parsed as `unknown` until the codes were stripped. The bar volatile
+  pattern is now the post-strip bare form.
+- Truncated-output comparison uses the full-output SHA-256 hashes the
+  receipt already stores when either stored stream was truncated, so
+  a long run is not condemned for its own length. A truncated receipt
+  with no hashes to compare is uncheckable, never a pass.
+- Tests: 83 tests (66 from v0.2, all still green with no changes, +
+  17 new: node/config/truncation probes, mocha parse/normalize
+  probes, colorized-output probes — each written before its fix and
+  run red first). The version-pin test now pins 0.3.0.
+- Repeatable run procedure for the next four runs:
+  `RUN-PROCEDURE.md` in the build log (not shipped in the repo).
+
 ## v0.2.0 — 2026-11-28
 
 - The lie taxonomy: each of the five lie kinds is now its own
