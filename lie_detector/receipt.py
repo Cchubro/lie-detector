@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 
@@ -31,6 +33,8 @@ CONFIG_FILES = (
     ".coveragerc",
     "setup.py",
     "conftest.py",
+    "package.json",
+    "package-lock.json",
 )
 
 MAX_STORED_OUTPUT = 512 * 1024  # bytes of stdout/stderr kept in a receipt
@@ -42,6 +46,29 @@ class ReceiptError(ValueError):
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def node_version() -> str | None:
+    """The Node version in force, or None when Node is not installed.
+
+    v0.3: a green check from a JS repo runs under Node the way a Python
+    check runs under Python. The receipt records it so ``verify`` can
+    catch a silent runtime change, exactly as it already does for the
+    Python version. A repo with no Node records None -- never an error.
+    """
+    if shutil.which("node") is None:
+        return None
+    try:
+        proc = subprocess.run(
+            ["node", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    version = proc.stdout.strip()
+    return version or None
 
 
 def _store_output(text: str) -> dict:
@@ -143,6 +170,7 @@ def build_receipt(
         "stdout": _store_output(stdout),
         "stderr": _store_output(stderr),
         "python": sys.version.split()[0],
+        "node": node_version(),
         "platform": platform.platform(),
         "inputs": inputs,
         "config": _config_snapshot(root),
