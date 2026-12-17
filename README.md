@@ -16,18 +16,19 @@ with the evidence attached.
 No server. No account. A CLI, a receipt, and a report. Python standard
 library only — no dependencies to install.
 
+## The packet test
+
+`lie-detector` and [belong](https://github.com/Cchubro/belong) are one
+line of work, the packet test: belong checks the code belongs in this
+project, lie-detector checks the green check itself. Both seal their
+verdict in a packet a reviewer re-runs instead of trusting.
+
 ## Install
 
-```bash
-git clone https://github.com/Cchubro/lie-detector
-cd lie-detector
-pip install -e .
-```
-
-Or run it without installing, from the repo root:
+One path, no clone:
 
 ```bash
-python3 -m lie_detector --help
+uvx --from git+https://github.com/Cchubro/lie-detector lie-detector --help
 ```
 
 ## Use
