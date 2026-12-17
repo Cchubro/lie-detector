@@ -1,5 +1,7 @@
 # lie-detector
 
+> **Merged into [packet-test](https://github.com/Cchubro/packet-test)** — claim + sandbox + result sealed in one proof packet (`packet-test prove`). This repo stays as the record of the standalone result leg; new work lands there.
+
 > A green check is guilty until it proves itself innocent.
 
 You feed it a green check and it plays prosecutor. It replays the run
